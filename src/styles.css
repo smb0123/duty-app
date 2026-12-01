@@ -628,3 +628,19 @@ td:last-child b {
     font-size: 13px;
   }
 }
+
+select {
+  font: inherit;
+  width: 100%;
+  color: var(--tx);
+  background: var(--bg2);
+  border: 1.5px solid var(--bd);
+  border-radius: 12px;
+  padding: 9px 12px;
+  outline: none;
+}
+
+select:focus {
+  border-color: var(--pri);
+  box-shadow: 0 0 0 3px var(--soft);
+}

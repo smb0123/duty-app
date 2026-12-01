@@ -32,12 +32,15 @@ export default function App() {
   const [monthLoading, setMonthLoading] = useState(false);
   const [msg, setMsg] = useState(""), [errMsg, setErrMsg] = useState("");
   const [pwIn, setPwIn] = useState(""), [pw2, setPw2] = useState(""), [pwErr, setPwErr] = useState("");
-  const [chg, setChg] = useState(false), [oldPw, setOldPw] = useState("");
+  const [apw, setApw] = useState(""), [apw2, setApw2] = useState(""); // 관리자 비밀번호 입력
+  const [role, setRole] = useState("user"), [hasAdmin, setHasAdmin] = useState(true);
+  const [chg, setChg] = useState(false), [oldPw, setOldPw] = useState(""), [target, setTarget] = useState("user");
 
   const curRef = useRef(cur), sRef = useRef(S), rev = useRef(0), loadedKey = useRef("");
   const dkRef = useRef(null), pwRef = useRef(""), authRev = useRef(-1), authRaw = useRef("");
+  const adminRev = useRef(0), adminRaw = useRef(null), phaseRef = useRef("load");
   const timer = useRef(0), dirty = useRef(false), busy = useRef(false), toastT = useRef(0);
-  curRef.current = cur;
+  curRef.current = cur; phaseRef.current = phase;
   const ro = mode !== "ok" || phase !== "open" || monthLoading;
 
   const toast = (t) => { setMsg(t); clearTimeout(toastT.current); toastT.current = setTimeout(() => setMsg(""), 2800); };
@@ -48,19 +51,29 @@ export default function App() {
     loadedKey.current = ""; apply(EMPTY); setPhase("locked");
   };
 
-  // 서버 → 화면 (auth 확인 후 현재 달 데이터 읽기). 폴링(auto) 중 수정/저장 중이면 덮어쓰지 않음
+  // 입력한 비밀번호가 입장 비밀번호인지 관리자 비밀번호인지 확인해 데이터 키를 꺼냄 (둘 다 아니면 null)
+  const openKey = async (pw) => {
+    try { return { dk: await unwrapDataKey(authRaw.current, pw), role: "user" }; } catch { /* 다음 시도 */ }
+    if (adminRaw.current) { try { return { dk: await unwrapDataKey(adminRaw.current, pw), role: "admin" }; } catch { /* 실패 */ } }
+    return null;
+  };
+
+  // 서버 → 화면 (비밀번호 행 확인 후 현재 달 데이터 읽기). 폴링(auto) 중 수정/저장 중이면 덮어쓰지 않음
   const load = async (auto) => {
     if (!configured || (auto && (busy.current || dirty.current))) return;
     try {
-      const a = await getRow("auth");
+      const a = await getRow("auth"), ad = await getRow("admin");
       setMode("ok");
       if (!a) { dkRef.current = null; authRev.current = 0; setPhase("setup"); return; }
-      if (a.rev !== authRev.current || !dkRef.current) {
+      const adRev = ad ? ad.rev : 0;
+      if (a.rev !== authRev.current || adRev !== adminRev.current || !dkRef.current) {
         authRev.current = a.rev; authRaw.current = a.raw;
+        adminRev.current = adRev; adminRaw.current = ad ? ad.raw : null; setHasAdmin(Boolean(ad));
         const pw = pwRef.current || sessionStorage.getItem(PW_KEY);
         if (!pw) { setPhase("locked"); return; }
-        try { dkRef.current = await unwrapDataKey(a.raw, pw); pwRef.current = pw; sessionStorage.setItem(PW_KEY, pw); }
-        catch { if (phase === "open") toast("비밀번호가 변경되어 다시 입력해야 해요"); lockOut(); return; }
+        const o = await openKey(pw);
+        if (!o) { if (phaseRef.current === "open") toast("비밀번호가 변경되어 다시 입력해야 해요"); lockOut(); return; }
+        dkRef.current = o.dk; pwRef.current = pw; sessionStorage.setItem(PW_KEY, pw); setRole(o.role);
       }
       const key = mkey(curRef.current), row = await getRow(key), r = row ? row.rev : 0;
       if (loadedKey.current !== key || r !== rev.current) {
@@ -131,39 +144,62 @@ export default function App() {
 
   const unlock = async () => {
     setPwErr("");
-    try {
-      dkRef.current = await unwrapDataKey(authRaw.current, pwIn);
-      pwRef.current = pwIn; sessionStorage.setItem(PW_KEY, pwIn); setPwIn("");
-      setMonthLoading(true); await load(false);
-    } catch { setPwErr("비밀번호가 맞지 않아요."); }
+    const o = await openKey(pwIn);
+    if (!o) { setPwErr("비밀번호가 맞지 않아요."); return; }
+    dkRef.current = o.dk; pwRef.current = pwIn; sessionStorage.setItem(PW_KEY, pwIn); setRole(o.role); setPwIn("");
+    setMonthLoading(true); await load(false);
   };
 
-  const checkNew = () => {
-    if (pwIn.length < MIN_PW) { setPwErr(`비밀번호는 ${MIN_PW}자 이상으로 정해 주세요.`); return false; }
-    if (pwIn !== pw2) { setPwErr("비밀번호가 서로 달라요."); return false; }
+  const okNew = (p, p2) => {
+    if (p.length < MIN_PW) { setPwErr(`비밀번호는 ${MIN_PW}자 이상으로 정해 주세요.`); return false; }
+    if (p !== p2) { setPwErr("비밀번호가 서로 달라요."); return false; }
     setPwErr(""); return true;
   };
 
+  // 처음 설정: 입장 비밀번호 + 관리자 비밀번호 (서로 달라야 함)
   const setup = async () => {
-    if (!checkNew()) return;
+    if (!okNew(pwIn, pw2) || !okNew(apw, apw2)) return;
+    if (pwIn === apw) { setPwErr("입장 비밀번호와 관리자 비밀번호는 서로 달라야 해요."); return; }
     try {
-      const dk = await newDataKey(), raw = await wrapDataKey(dk, pwIn, newSalt());
-      if (!(await saveRow("auth", raw, 0))) { toast("다른 곳에서 먼저 설정됐어요"); await load(false); return; }
-      dkRef.current = dk; pwRef.current = pwIn; sessionStorage.setItem(PW_KEY, pwIn);
-      authRev.current = 1; authRaw.current = raw; loadedKey.current = "";
-      setPwIn(""); setPw2(""); setMonthLoading(true); await load(false); toast("비밀번호가 설정됐어요");
+      const dk = await newDataKey();
+      const ra = await wrapDataKey(dk, pwIn, newSalt()), rb = await wrapDataKey(dk, apw, newSalt());
+      if (!(await saveRow("auth", ra, 0)) || !(await saveRow("admin", rb, 0))) { toast("다른 곳에서 먼저 설정됐어요"); await load(false); return; }
+      dkRef.current = dk; pwRef.current = apw; sessionStorage.setItem(PW_KEY, apw); setRole("admin");
+      authRev.current = 1; authRaw.current = ra; adminRev.current = 1; adminRaw.current = rb; setHasAdmin(true); loadedKey.current = "";
+      setPwIn(""); setPw2(""); setApw(""); setApw2(""); setMonthLoading(true); await load(false); toast("비밀번호가 설정됐어요. 지금 관리자로 들어와 있어요");
     } catch { setPwErr("저장하지 못했어요. 연결을 확인해 주세요."); }
   };
 
-  // 비밀번호 변경은 데이터 키를 새 비밀번호로 다시 감싸기만 하면 돼요 (월별 데이터는 그대로)
+  // 관리자 비밀번호가 아직 없는 기존 사이트: 입장한 사람이 관리자 비밀번호를 정함
+  const setAdmin = async () => {
+    if (!okNew(apw, apw2)) return;
+    if (apw === pwRef.current) { setPwErr("입장 비밀번호와 관리자 비밀번호는 서로 달라야 해요."); return; }
+    try {
+      const rb = await wrapDataKey(dkRef.current, apw, newSalt());
+      if (!(await saveRow("admin", rb, 0))) { toast("다른 곳에서 먼저 설정됐어요"); await load(false); return; }
+      adminRev.current = 1; adminRaw.current = rb; setHasAdmin(true); setRole("admin");
+      pwRef.current = apw; sessionStorage.setItem(PW_KEY, apw); setApw(""); setApw2(""); toast("관리자 비밀번호가 설정됐어요");
+    } catch { setPwErr("저장하지 못했어요. 연결을 확인해 주세요."); }
+  };
+
+  // 관리자만: 입장 비밀번호 또는 관리자 비밀번호 변경 (데이터 키를 새 비밀번호로 다시 감싸기만 함)
   const change = async () => {
-    if (oldPw !== pwRef.current) { setPwErr("현재 비밀번호가 맞지 않아요."); return; }
-    if (!checkNew()) return;
+    if (role !== "admin") return;
+    if (oldPw !== pwRef.current) { setPwErr("현재 관리자 비밀번호가 맞지 않아요."); return; }
+    if (!okNew(pwIn, pw2)) return;
     try {
       const raw = await wrapDataKey(dkRef.current, pwIn, newSalt());
-      if (!(await saveRow("auth", raw, authRev.current))) { toast("다른 곳에서 먼저 변경됐어요. 다시 시도해 주세요"); await load(false); return; }
-      authRev.current += 1; authRaw.current = raw; pwRef.current = pwIn; sessionStorage.setItem(PW_KEY, pwIn);
-      setChg(false); setOldPw(""); setPwIn(""); setPw2(""); toast("비밀번호가 변경됐어요. 다른 사람은 새 비밀번호로 다시 들어와야 해요");
+      if (target === "user") {
+        if (pwIn === pwRef.current) { setPwErr("입장 비밀번호와 관리자 비밀번호는 서로 달라야 해요."); return; }
+        if (!(await saveRow("auth", raw, authRev.current))) { toast("다른 곳에서 먼저 변경됐어요. 다시 시도해 주세요"); await load(false); return; }
+        authRev.current += 1; authRaw.current = raw;
+      } else {
+        try { await unwrapDataKey(authRaw.current, pwIn); setPwErr("입장 비밀번호와 관리자 비밀번호는 서로 달라야 해요."); return; } catch { /* 다르면 정상 */ }
+        if (!(await saveRow("admin", raw, adminRev.current))) { toast("다른 곳에서 먼저 변경됐어요. 다시 시도해 주세요"); await load(false); return; }
+        adminRev.current += 1; adminRaw.current = raw; pwRef.current = pwIn; sessionStorage.setItem(PW_KEY, pwIn);
+      }
+      setChg(false); setOldPw(""); setPwIn(""); setPw2("");
+      toast(target === "user" ? "입장 비밀번호가 변경됐어요. 다른 사람은 새 비밀번호로 다시 들어와야 해요" : "관리자 비밀번호가 변경됐어요");
     } catch { setPwErr("저장하지 못했어요. 연결을 확인해 주세요."); }
   };
 
@@ -194,10 +230,12 @@ export default function App() {
       {phase === "setup" && (
         <div className="card gate">
           <div className="gate-ic">🔑</div>
-          <h3>관리자 비밀번호 설정</h3>
-          <div className="mut">처음 접속하셨네요. 이 사이트에 들어올 때 쓸 비밀번호를 정해 주세요. 팀원에게는 이 비밀번호를 알려주면 돼요. 비밀번호를 잊으면 데이터를 복구할 수 없어요.</div>
-          <div className="row"><input type="password" placeholder={`새 비밀번호 (${MIN_PW}자 이상)`} value={pwIn} onChange={(e) => setPwIn(e.target.value)} /></div>
-          <div className="row"><input type="password" placeholder="비밀번호 확인" value={pw2} onChange={(e) => setPw2(e.target.value)} onKeyDown={onEnter(setup)} /><button className="p" onClick={setup}>설정</button></div>
+          <h3>비밀번호 설정</h3>
+          <div className="mut">처음 접속하셨네요. 비밀번호를 2개 정해 주세요. <b>입장 비밀번호</b>는 팀원에게 알려주는 비밀번호이고, <b>관리자 비밀번호</b>는 비밀번호 변경 권한이 있는 본인만 아는 비밀번호예요. 둘 다 잊으면 데이터를 복구할 수 없어요.</div>
+          <div className="row"><input type="password" placeholder={`입장 비밀번호 (${MIN_PW}자 이상)`} value={pwIn} onChange={(e) => setPwIn(e.target.value)} /></div>
+          <div className="row"><input type="password" placeholder="입장 비밀번호 확인" value={pw2} onChange={(e) => setPw2(e.target.value)} /></div>
+          <div className="row"><input type="password" placeholder={`관리자 비밀번호 (${MIN_PW}자 이상, 입장과 다르게)`} value={apw} onChange={(e) => setApw(e.target.value)} /></div>
+          <div className="row"><input type="password" placeholder="관리자 비밀번호 확인" value={apw2} onChange={(e) => setApw2(e.target.value)} onKeyDown={onEnter(setup)} /><button className="p" onClick={setup}>설정</button></div>
           {pwErr && <div className="warn">{pwErr}</div>}
         </div>
       )}
@@ -219,13 +257,28 @@ export default function App() {
             <div className="t">{cur.y}년 {cur.m + 1}월{S.confirmed ? " ✅" : ""}</div>
             <button disabled={monthLoading} onClick={() => go(1)}>▶</button>
             <span style={{ flex: 1 }} />
-            <button onClick={() => { setChg(!chg); setPwErr(""); setPwIn(""); setPw2(""); setOldPw(""); }}>🔑 비밀번호 변경</button>
-            <button onClick={lockOut}>🔒 잠그기</button>
+            {role === "admin" && <button onClick={() => { setChg(!chg); setPwErr(""); setPwIn(""); setPw2(""); setOldPw(""); }}>🔑 비밀번호 관리</button>}
           </div>
 
-          {chg && (
+          {!hasAdmin && (
             <div className="card">
-              <div className="row"><input type="password" placeholder="현재 비밀번호" value={oldPw} onChange={(e) => setOldPw(e.target.value)} /></div>
+              <h3 style={{ margin: "0 0 6px" }}>관리자 비밀번호를 설정해 주세요</h3>
+              <div className="mut" style={{ marginBottom: 8 }}>비밀번호 변경은 관리자만 할 수 있도록 관리자 비밀번호가 필요해요. 지금 정하는 사람이 관리자가 되니, 관리자 본인이 먼저 설정해 주세요. (입장 비밀번호와 다르게)</div>
+              <div className="row"><input type="password" placeholder={`관리자 비밀번호 (${MIN_PW}자 이상)`} value={apw} onChange={(e) => setApw(e.target.value)} /></div>
+              <div className="row"><input type="password" placeholder="관리자 비밀번호 확인" value={apw2} onChange={(e) => setApw2(e.target.value)} onKeyDown={onEnter(setAdmin)} /><button className="p" onClick={setAdmin}>설정</button></div>
+              {pwErr && <div className="warn">{pwErr}</div>}
+            </div>
+          )}
+
+          {chg && role === "admin" && (
+            <div className="card">
+              <div className="row">
+                <select value={target} onChange={(e) => setTarget(e.target.value)}>
+                  <option value="user">입장 비밀번호 변경 (팀원용)</option>
+                  <option value="admin">관리자 비밀번호 변경</option>
+                </select>
+              </div>
+              <div className="row"><input type="password" placeholder="현재 관리자 비밀번호" value={oldPw} onChange={(e) => setOldPw(e.target.value)} /></div>
               <div className="row"><input type="password" placeholder={`새 비밀번호 (${MIN_PW}자 이상)`} value={pwIn} onChange={(e) => setPwIn(e.target.value)} /></div>
               <div className="row"><input type="password" placeholder="새 비밀번호 확인" value={pw2} onChange={(e) => setPw2(e.target.value)} onKeyDown={onEnter(change)} /><button className="p" onClick={change}>변경</button></div>
               {pwErr && <div className="warn">{pwErr}</div>}
