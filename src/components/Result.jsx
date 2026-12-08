@@ -21,7 +21,7 @@ export default function Result({ S, cur, res, setRes, upd, ro, toast }) {
     <div>
       <div className="card">
         <div className="mut" style={{ marginBottom: 8 }}>
-          규칙: 불가 날짜 제외 · 토요일/공휴일은 1인 월 1회 · 새벽근무는 월~금 한 주를 한 명이 통째로 담당하고, 한 사람이 2주 이상 맡을 수도 있어요(많이 맡을수록 감점) · 새벽근무한 주의 토요일 근무는 최대한 피함 · 희망 우선, 비선호 최소화
+          규칙: 불가 날짜 제외 · 토요일/공휴일은 가능한 한 1인 월 1회(인원이 부족하면 2회 이상 가능, 반복할수록 크게 감점) · 새벽근무는 월~금 한 주를 한 명이 통째로 담당하고, 한 사람이 2주 이상 맡을 수도 있어요(많이 맡을수록 감점) · 새벽근무한 주의 토요일 근무는 최대한 피함 · 희망 우선, 비선호 최소화
         </div>
         <button className="p" onClick={() => { setRes(generate(S, cur.y, cur.m)); setShown(20); }}>시나리오 만들기</button>{" "}
         <button disabled={!(res && res.list)} onClick={() => exportXlsx(S, res, res.list, false, 0)}>전체 엑셀 내보내기</button>
@@ -42,6 +42,8 @@ export default function Result({ S, cur, res, setRes, upd, ro, toast }) {
                 <span>
                   안 {i + 1} <span className="tag tw">희망 {s.hope}</span><span className="tag tb">비선호 {s.bad}</span>
                   {s.conf > 0 && <span className="tag tx">새벽주 토요일 겹침 {s.conf}</span>}
+                  {s.srep > 0 && <span className="tag tx">토/공휴일 중복 {s.srep}</span>}
+                  {s.drep > 0 && <span className="tag tx">새벽 중복 {s.drep}</span>}
                 </span>
                 <span>
                   <button className="p" disabled={ro} onClick={() => confirm(s, i)}>{arm === i ? "덮어쓰기 확정?" : "이 안으로 확정"}</button>{" "}

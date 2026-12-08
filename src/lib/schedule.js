@@ -45,9 +45,8 @@ function generate(S, y, m) {
     cs.forEach((c, i) => { if (!c.length) probs.push(`${satLabel(y, m, D.sat[i], D.H)} 근무 가능한 인원이 없어요.`) });
     cd.forEach((c, i) => { if (!c.length) probs.push(`새벽근무 ${wkLabel(m, D.weeks[i])} 주는 월~금 전체가 가능한 인원이 없어요.`) });
     if (P.length > 30) probs.push("인원이 30명을 넘으면 계산할 수 없어요.");
-    if (!probs.length) { if (D.sat.length > P.length) probs.push(`토요일/공휴일이 ${D.sat.length}일인데 인원은 ${P.length}명이라 1인 월 1회 제한으로 배정할 수 없어요.`); }
     if (probs.length) return { D, y, m, probs };
-    const A = solve(cs, PG), B = solve(cd, PG, 8), total = A.total * B.total, list = [];
+    const A = solve(cs, PG, 30), B = solve(cd, PG, 8), total = A.total * B.total, list = [];
     if (!total) return { D, y, m, probs: ["불가 날짜 때문에 1인 월 1회 조건을 만족하는 조합이 없어요."] };
     for (const a of A.top) for (const b of B.top) {
         let conf = 0, hope = 0, bad = 0;
@@ -56,7 +55,7 @@ function generate(S, y, m) {
             if (b.asg.some((q, x) => q === pi && D.weeks[x].wk === s.wk)) conf++
         });
         b.asg.forEach((pi, j) => { const t = D.weeks[j].days.map(d => pf(P[pi], d)); if (t.includes("w")) hope++; else if (t.includes("b")) bad++ });
-        list.push({ cost: a.cost + b.cost + conf * 10, sat: a.asg, dawn: b.asg, conf, hope, bad })
+        list.push({ cost: a.cost + b.cost + conf * 10, sat: a.asg, dawn: b.asg, conf, hope, bad, srep: a.asg.length - new Set(a.asg).size, drep: b.asg.length - new Set(b.asg).size })
     }
     list.sort((a, b) => a.cost - b.cost);
     return { D, y, m, total, list: list.slice(0, PG), names: P.map(p => p.name) }

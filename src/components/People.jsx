@@ -2,7 +2,6 @@ import { useState } from "react";
 
 export default function People({ S, cur, upd, ro, onImport }) {
   const [name, setName] = useState("");
-  const [arm, setArm] = useState(null); // 삭제 확인 대기 중인 인원 id
 
   const add = () => {
     const n = name.trim();
@@ -14,16 +13,10 @@ export default function People({ S, cur, upd, ro, onImport }) {
   };
 
   const remove = (p) => {
-    if (arm === p.id) {
-      setArm(null);
-      upd((s) => {
-        s.people = s.people.filter((x) => x.id !== p.id);
-        delete s.prefs[p.id];
-      });
-    } else {
-      setArm(p.id);
-      setTimeout(() => setArm((a) => (a === p.id ? null : a)), 3000);
-    }
+    upd((s) => {
+      s.people = s.people.filter((x) => x.id !== p.id);
+      delete s.prefs[p.id];
+    });
   };
 
   return (
@@ -48,7 +41,7 @@ export default function People({ S, cur, upd, ro, onImport }) {
               if (n !== p.name) upd((s) => { s.people.find((x) => x.id === p.id).name = n; });
             }} />
           <button className="d" disabled={ro} onClick={() => remove(p)}>
-            {arm === p.id ? "정말 삭제?" : "삭제"}
+            삭제
           </button>
         </div>
       ))}
